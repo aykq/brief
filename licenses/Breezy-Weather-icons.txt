@@ -1,0 +1,14 @@
+Weather icons: app/src/main/res/drawable-nodpi/weather_*.png
+
+Source: Breezy Weather, https://github.com/breezy-weather/breezy-weather
+(app/src/main/res/drawable)
+
+Modified for Brief: resized to 128x128 pixels. They are not the original files.
+
+License: GNU Lesser General Public License v3.0 (LGPL-3.0.txt), which builds on the
+GNU General Public License v3.0 (GPL-3.0.txt), with these additional terms from the
+Breezy Weather project:
+
+This License does not grant any rights in the trademarks, service marks, or logos of any Contributor.
+
+Misrepresentation of the origin of that material is prohibited, and modified versions of such material must be marked in reasonable ways as different from the original version.

@@ -1,0 +1,106 @@
+name: Android build
+run-name: "Android • ${{ inputs.ref || github.ref_name }}"
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref (branch/tag/sha); a v* tag republishes that release"
+        required: false
+        default: "main"
+
+permissions:
+  contents: read
+
+env:
+  # Builds installed before CI existed use versionCode 1; CI codes must stay above it.
+  BUILD_OFFSET: 100
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('build-{0}', inputs.ref || github.ref_name) }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ inputs.ref }}
+        persist-credentials: false
+
+    - name: Set up JDK
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: "17"
+
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@v6
+
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@v4
+      with:
+        packages: "platform-tools build-tools;36.0.0"
+
+    - name: Test
+      shell: bash
+      run: |
+        set -euo pipefail
+        chmod +x ./gradlew
+        ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+
+    - name: Build
+      shell: bash
+      env:
+        IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.ref, 'v')) }}
+        KEYSTORE_B64: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.ref, 'v'))) && secrets.BRIEF_RELEASE_KEYSTORE_B64 || '' }}
+        KEYSTORE_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.ref, 'v'))) && secrets.BRIEF_RELEASE_KEYSTORE_PASSWORD || '' }}
+        REF: ${{ inputs.ref || github.ref_name }}
+        RUN_NUMBER: ${{ github.run_number }}
+      run: |
+        set -euo pipefail
+        ARGS=("-PbriefVersionCode=$(( RUN_NUMBER + BUILD_OFFSET ))")
+        if [[ "$REF" == v* ]]; then ARGS+=("-PbriefVersionName=${REF#v}"); fi
+        if [[ "$IS_RELEASE" == "true" ]]; then
+          if [[ -z "${KEYSTORE_B64}" || -z "${KEYSTORE_PASSWORD}" ]]; then
+            echo "Missing secret BRIEF_RELEASE_KEYSTORE_B64 / BRIEF_RELEASE_KEYSTORE_PASSWORD" >&2
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/brief-release.p12"
+          export BRIEF_RELEASE_KEYSTORE="$RUNNER_TEMP/brief-release.p12"
+          export BRIEF_RELEASE_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+        fi
+        ./gradlew --no-daemon --stacktrace "${ARGS[@]}" :app:assembleRelease
+
+    - name: Upload APK
+      uses: actions/upload-artifact@v7
+      with:
+        name: release-apk
+        path: ./app/build/outputs/apk/release/*.apk
+        if-no-files-found: error
+
+    - name: Publish release
+      if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.ref, 'v')) }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ inputs.ref || github.ref_name }}
+      run: |
+        set -euo pipefail
+        SRC="./app/build/outputs/apk/release/app-release.apk"
+        "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$SRC"
+        APK="brief-${TAG#v}.apk"
+        cp "$SRC" "$APK"
+        gh release delete "$TAG" --yes || true
+        gh release create "$TAG" "$APK" --verify-tag --title "Brief ${TAG#v}" --notes "Brief ${TAG#v}." --latest
