@@ -77,7 +77,7 @@ class BoundaryTest {
     }
 
     @Test
-    @Ignore("BUG: only the shown event is scheduled, so the next one entering the one-hour window wakes nothing")
+    @Ignore("BUG: only the shown event is scheduled, so the switch to the next one waits for the 30-minute periodic update")
     fun `widget wakes when another event becomes the one to show`() {
         val running = timed(now - 30 * minute, now + 4 * hour)
         val meeting = timed(now + 3 * hour)
@@ -111,5 +111,14 @@ class BoundaryTest {
     fun `partial forecast falls back to cloudy and daytime`() {
         assertEquals(Weather(3.0, "cloudy", true, 5L), OpenMeteo.parseCurrent("""{"current":{"temperature_2m":3}}""", 5L))
         assertEquals(null, OpenMeteo.parseCurrent("""{"current":{"temperature_2m":null}}""", 5L))
+    }
+
+    @Test
+    @Ignore("BUG: the offset is read at UTC midnight, so on a southern clock-change date the day is off by an hour")
+    fun `all-day dates stay on the same day on the clock-change day itself`() {
+        val sydney = TimeZone.getTimeZone("Australia/Sydney")
+        for ((tz, date) in listOf(auckland to "2026-09-27", auckland to "2026-04-05", sydney to "2026-10-04")) {
+            assertEquals("$date ${tz.id}", local("${date}T00:00", tz), Logic.allDayToLocal(utc("${date}T00:00"), tz))
+        }
     }
 }
