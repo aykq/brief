@@ -30,6 +30,7 @@ data class Event(
     val end: Long,
     val allDay: Boolean,
     val sameDayExtra: Int = 0,
+    val switchAt: Long? = null,
 )
 
 object WeatherSource {
@@ -119,8 +120,12 @@ object CalendarSource {
         } catch (e: RuntimeException) {
             Log.w(TAG, "calendar query failed", e)
         }
-        val choice = Logic.choose(events.map { Candidate(it.begin, it.end, it.allDay) }, now, tz) ?: return null
-        return events[choice.index].copy(sameDayExtra = choice.sameDayExtra)
+        val candidates = events.map { Candidate(it.begin, it.end, it.allDay) }
+        val choice = Logic.choose(candidates, now, tz) ?: return null
+        return events[choice.index].copy(
+            sameDayExtra = choice.sameDayExtra,
+            switchAt = Logic.nextSwitch(candidates, now, tz),
+        )
     }
 }
 

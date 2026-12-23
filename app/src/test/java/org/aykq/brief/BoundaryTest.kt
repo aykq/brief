@@ -1,13 +1,14 @@
 package org.aykq.brief
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.TimeZone
+import kotlin.random.Random
 
 class BoundaryTest {
 
@@ -77,7 +78,6 @@ class BoundaryTest {
     }
 
     @Test
-    @Ignore("BUG: only the shown event is scheduled, so the switch to the next one waits for the 30-minute periodic update")
     fun `widget wakes when another event becomes the one to show`() {
         val running = timed(now - 30 * minute, now + 4 * hour)
         val meeting = timed(now + 3 * hour)
@@ -85,9 +85,60 @@ class BoundaryTest {
         val choice = Logic.choose(events, now, istanbul)!!
         val pick = events[choice.index]
         val switchAt = meeting.begin - hour
-        val wake = Logic.nextRefresh(now, istanbul, pick.begin, pick.end, null)!!
+        val wake = Logic.nextRefresh(
+            now, istanbul, pick.begin, pick.end, null, Logic.nextSwitch(events, now, istanbul),
+        )!!
         assertEquals(1, Logic.choose(events, switchAt, istanbul)!!.index)
         assertTrue("next wake ${(wake - switchAt) / minute} min after the switch", wake <= switchAt)
+    }
+
+    @Test
+    fun `an all-day event keeps its local days across 23 and 25 hour days`() {
+        for ((first, after, hours) in listOf(
+            Triple("2026-03-08", "2026-03-09", 23L),
+            Triple("2026-11-01", "2026-11-02", 25L),
+            Triple("2026-03-07", "2026-03-10", 71L),
+        )) {
+            val begin = Logic.allDayToLocal(utc("${first}T00:00"), newYork)
+            val end = Logic.allDayToLocal(utc("${after}T00:00"), newYork)
+            assertEquals(local("${first}T00:00", newYork), begin)
+            assertEquals(local("${after}T00:00", newYork), end)
+            assertEquals(hours, (end - begin) / hour)
+        }
+    }
+
+    @Test
+    fun `the switch is the first moment the shown event differs`() {
+        val random = Random(1)
+        val second = 1_000L
+        repeat(200) {
+            val events = List(1 + random.nextInt(5)) {
+                val begin = now + (random.nextInt(360) - 120) * minute
+                Candidate(begin, begin + (1 + random.nextInt(180)) * minute, false)
+            }
+            val shown = Logic.choose(events, now, istanbul)
+            val switch = Logic.nextSwitch(events, now, istanbul)
+            val until = switch ?: (now + 8 * hour)
+            var t = now + second
+            while (t < until - second) {
+                assertEquals("$events at ${(t - now) / second}s", shown, Logic.choose(events, t, istanbul))
+                t += second
+            }
+            if (switch != null) assertNotEquals("$events", shown, Logic.choose(events, switch, istanbul))
+        }
+    }
+
+    @Test
+    fun `no events mean no switch before midnight and none after it`() {
+        assertEquals(null, Logic.nextSwitch(emptyList(), now, istanbul))
+        assertEquals(null, Logic.nextSwitch(listOf(timed(now + 5 * hour)), now, istanbul)?.takeIf { it < now + 5 * hour })
+    }
+
+    @Test
+    fun `a switch due at this instant is not scheduled again`() {
+        val events = listOf(timed(now - hour, now + 4 * hour), timed(now + hour))
+        assertEquals(1, Logic.choose(events, now, istanbul)?.index)
+        assertTrue(Logic.nextSwitch(events, now, istanbul)!! > now + 10 * minute)
     }
 
     @Test
@@ -114,7 +165,6 @@ class BoundaryTest {
     }
 
     @Test
-    @Ignore("BUG: the offset is read at UTC midnight, so on a southern clock-change date the day is off by an hour")
     fun `all-day dates stay on the same day on the clock-change day itself`() {
         val sydney = TimeZone.getTimeZone("Australia/Sydney")
         for ((tz, date) in listOf(auckland to "2026-09-27", auckland to "2026-04-05", sydney to "2026-10-04")) {

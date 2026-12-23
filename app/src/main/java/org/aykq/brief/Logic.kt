@@ -1,6 +1,7 @@
 package org.aykq.brief
 
 import java.util.Calendar
+import java.util.GregorianCalendar
 import java.util.TimeZone
 
 enum class EventBucket { NOW, TODAY, TOMORROW, LATER }
@@ -28,7 +29,13 @@ object Logic {
     }.timeInMillis
 
     // All-day instances are stored at UTC midnight; shift to local midnight or birthdays move a day.
-    fun allDayToLocal(utc: Long, tz: TimeZone): Long = utc - tz.getOffset(utc)
+    fun allDayToLocal(utc: Long, tz: TimeZone): Long {
+        val date = GregorianCalendar(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utc }
+        return GregorianCalendar(tz).apply {
+            clear()
+            set(date.get(Calendar.YEAR), date.get(Calendar.MONTH), date.get(Calendar.DAY_OF_MONTH))
+        }.timeInMillis
+    }
 
     private fun best(events: List<Candidate>, candidates: List<Int>, now: Long): Int {
         fun key(i: Int): Triple<Long, Long, Long> {
@@ -85,6 +92,27 @@ object Logic {
         return Choice(pick, extra)
     }
 
+    fun nextSwitch(events: List<Candidate>, now: Long, tz: TimeZone): Long? {
+        val times = sortedSetOf(startOfDay(now, 1, tz))
+        for (e in events) {
+            times.add(e.begin - URGENT_WINDOW)
+            times.add(e.begin)
+            times.add(e.begin + RECENT_START_WINDOW + 1)
+            times.add(e.end)
+        }
+        // A just-started event loses to the next one halfway between their starts.
+        val begins = events.map { it.begin }.sorted()
+        for (i in begins.indices) {
+            var j = i + 1
+            while (j < begins.size && begins[j] - begins[i] <= 2 * RECENT_START_WINDOW) {
+                times.add((begins[i] + begins[j] + 1) / 2)
+                j++
+            }
+        }
+        val shown = choose(events, now, tz)
+        return times.tailSet(now + 1).firstOrNull { choose(events, it, tz) != shown }?.coerceAtLeast(now + 1_001)
+    }
+
     fun eventBucket(begin: Long, allDay: Boolean, now: Long, tz: TimeZone): EventBucket {
         val bucket = when {
             begin < now -> EventBucket.NOW
@@ -102,7 +130,14 @@ object Logic {
         else -> AlarmDay.DATE
     }
 
-    fun nextRefresh(now: Long, tz: TimeZone, eventBegin: Long?, eventEnd: Long?, alarmTime: Long?): Long? {
+    fun nextRefresh(
+        now: Long,
+        tz: TimeZone,
+        eventBegin: Long?,
+        eventEnd: Long?,
+        alarmTime: Long?,
+        switchAt: Long? = null,
+    ): Long? {
         val candidates = mutableListOf(startOfDay(now, 1, tz) + 5_000)
         if (eventBegin != null) {
             candidates += eventBegin
@@ -110,6 +145,9 @@ object Logic {
         }
         if (eventEnd != null) candidates += eventEnd
         if (alarmTime != null) candidates += alarmTime + 60_000
-        return candidates.filter { it > now + 1_000 }.minOrNull()
+        if (switchAt != null) candidates += switchAt
+        val next = candidates.filter { it > now + 1_000 }.minOrNull() ?: return null
+        // One wake, not two a moment apart, when the switch is right after another boundary.
+        return if (switchAt != null && switchAt - next in 0..1_000) switchAt else next
     }
 }

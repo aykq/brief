@@ -229,7 +229,9 @@ object Updater {
     }
 
     private fun scheduleNext(context: Context, now: Long, event: Event?, alarmTime: Long?) {
-        val next = Logic.nextRefresh(now, TimeZone.getDefault(), event?.begin, event?.end, alarmTime) ?: return
+        val next = Logic.nextRefresh(
+            now, TimeZone.getDefault(), event?.begin, event?.end, alarmTime, event?.switchAt,
+        ) ?: return
         val tick = PendingIntent.getBroadcast(
             context, 0,
             Intent(context, BriefWidget::class.java).setAction(ACTION_TICK),
