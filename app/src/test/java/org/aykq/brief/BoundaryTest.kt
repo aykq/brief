@@ -113,25 +113,31 @@ class BoundaryTest {
         val second = 1_000L
         repeat(200) {
             val events = List(1 + random.nextInt(5)) {
-                val begin = now + (random.nextInt(360) - 120) * minute
-                Candidate(begin, begin + (1 + random.nextInt(180)) * minute, false)
+                if (random.nextInt(4) == 0) {
+                    val begin = Logic.startOfDay(now, random.nextInt(3) - 1, istanbul)
+                    Candidate(begin, Logic.startOfDay(begin, 1 + random.nextInt(2), istanbul), true)
+                } else {
+                    val begin = now + (random.nextInt(1_800) - 120) * minute
+                    Candidate(begin, begin + (1 + random.nextInt(180)) * minute, false)
+                }
             }
             val shown = Logic.choose(events, now, istanbul)
             val switch = Logic.nextSwitch(events, now, istanbul)
-            val until = switch ?: (now + 8 * hour)
-            var t = now + second
-            while (t < until - second) {
+            val until = switch ?: (now + 36 * hour)
+            var t = now + 30 * second
+            while (t < until) {
                 assertEquals("$events at ${(t - now) / second}s", shown, Logic.choose(events, t, istanbul))
-                t += second
+                t += 30 * second
             }
             if (switch != null) assertNotEquals("$events", shown, Logic.choose(events, switch, istanbul))
         }
     }
 
     @Test
-    fun `no events mean no switch before midnight and none after it`() {
+    fun `without events there is no switch, and a lone event switches only when it ends`() {
         assertEquals(null, Logic.nextSwitch(emptyList(), now, istanbul))
-        assertEquals(null, Logic.nextSwitch(listOf(timed(now + 5 * hour)), now, istanbul)?.takeIf { it < now + 5 * hour })
+        val midnight = local("2026-12-08T00:00")
+        assertEquals(midnight + 2 * hour, Logic.nextSwitch(listOf(timed(midnight + hour, midnight + 2 * hour)), now, istanbul))
     }
 
     @Test
